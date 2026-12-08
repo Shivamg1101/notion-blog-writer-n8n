@@ -1,0 +1,19 @@
+# Secrets: never commit these
+.env
+*.env
+*.key
+*.pem
+
+# Local copies and exports from n8n (they can carry your real IDs)
+*.bak
+exports/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

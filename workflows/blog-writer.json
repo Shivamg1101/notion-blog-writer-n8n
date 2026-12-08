@@ -1,0 +1,638 @@
+{
+  "name": "Blog Writer",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Blog Writer\nEvery 5 min: oldest **Ready** brief in Notion \"Blog Briefs\" → Writing → Gemini writes the post → draft on shivamg.in (site adds the Pexels cover and emails you the review link) → **Done** + a note on the brief.\n\nErrors set **Failed** and add the error to the brief. Set it to Ready again to retry.\n\nSettings live in **Config**.",
+        "height": 220,
+        "width": 560,
+        "color": 1
+      },
+      "id": "cd67690f-30d0-58cb-a17e-c9645fb9d2dd",
+      "name": "Note: Start",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -200,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "560b338f-2582-5346-a146-75c2c6593963",
+      "name": "Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -200,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ======================= EDIT THESE SETTINGS =======================\nconst cfg = {\n  SITE_URL: 'https://shivamg.in',                        // Drafts are sent to SITE_URL/api/posts\n  NOTION_DB_ID: 'SET_ME',                                // The \"Blog Briefs\" database ID (see README)\n  GEMINI_MODEL: 'gemini-3.8-flash',                      // Free-tier model that writes the post\n  GEMINI_FALLBACK_MODEL: 'gemini-3.5-flash-lite',        // Tried when the main model fails (quota, overload)\n  MIN_WORDS_TECHNICAL: 600,                              // Shorter posts are rejected, not filed\n  MIN_WORDS_PERSONAL: 300,\n  AUTHOR: 'Shivam Gupta, an automation and AI engineer who builds production n8n workflows, RAG systems and AI agents',\n  // Tags the site already uses. The site picks the Pexels cover from the tags, and these map to good photos.\n  PREFERRED_TAGS: ['ai', 'llm', 'agents', 'rag', 'retrieval augmented generation', 'embeddings', 'chunking',\n    'n8n', 'automation', 'workflow', 'devops', 'reliability', 'infrastructure', 'system design', 'architecture',\n    'engineering', 'security', 'open source', 'career', 'job application', 'interviews', 'work', 'management',\n    'leadership', 'colleagues', 'rejection', 'creators', 'publishing', 'personal projects', 'learning', 'life',\n    'reflections', 'video', 'travel', 'mountains'],\n};\n// ===================================================================\nif (!cfg.NOTION_DB_ID || cfg.NOTION_DB_ID === 'SET_ME') throw new Error('Set NOTION_DB_ID in the Config node to your Blog Briefs database ID.');\nreturn [{ json: { cfg } }];\n"
+      },
+      "id": "6ac2558a-ce88-5e5c-a2a3-b8814008b61a",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        20,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.notion.com/v1/databases/{{ $('Config').first().json.cfg.NOTION_DB_ID }}/query",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"filter\": {\"property\": \"Status\", \"select\": {\"equals\": \"Ready\"}}, \"sorts\": [{\"timestamp\": \"created_time\", \"direction\": \"ascending\"}], \"page_size\": 1}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "72816f1b-5079-5aa3-be14-bb062c3b562d",
+      "name": "Find Ready Brief",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": "blogNotion",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Takes the oldest Ready brief from the Notion query. No Ready brief = the run ends here quietly.\nconst page = ($input.first().json.results || [])[0];\nif (!page) return [];\n\nconst p = page.properties || {};\nconst text = prop => ((prop && (prop.title || prop.rich_text)) || []).map(t => t.plain_text || '').join('').trim();\nconst file = ((p.Cover && p.Cover.files) || [])[0];\nconst coverUrl = file ? ((file.file && file.file.url) || (file.external && file.external.url) || '') : '';\n\nreturn [{ json: {\n  pageId: page.id,\n  pageUrl: page.url,\n  topic: text(p.Topic),\n  description: text(p.Description),\n  style: (p.Style && p.Style.select && p.Style.select.name) || 'Technical',\n  coverUrl,\n} }];\n"
+      },
+      "id": "32cd0d0e-1982-5cfa-93c3-8bfecb7347c9",
+      "name": "Pick Brief",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.notion.com/v1/pages/{{ $('Pick Brief').first().json.pageId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"properties\": {\"Status\": {\"select\": {\"name\": \"Writing\"}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "05a44b70-ca8b-5022-8854-8e78fb2102cf",
+      "name": "Mark Writing",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        100
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": "blogNotion",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds the Gemini request: shared rules + the voice for the chosen Style.\nconst cfg = $('Config').first().json.cfg;\nconst b = $('Pick Brief').first().json;\nif (!b.topic) throw new Error('The brief has no Topic. Add one and set Status to Ready again.');\n\nconst common = [\n  'You write blog posts for ' + cfg.SITE_URL.replace(/^https?:\\/\\//, '').replace(/\\/+$/, '') + ', the portfolio of ' + cfg.AUTHOR + '.',\n  'Write only from the brief. Never invent facts about the author: no made-up employers, people, dates, places, numbers, quotes or results. If the brief lacks a detail, write around it.',\n  'Keep every link from the brief as a markdown link.',\n  'Markdown rules (the site renders only this subset): paragraphs, ## and ### headings, \"- \" or \"1. \" lists, fenced code blocks with a language, > blockquotes, **bold**, *italic*, `inline code`, [links](https://...).',\n  'Never use a # H1 heading (the page already shows the title), images, tables, HTML or footnotes. Do not repeat the title at the start of the body.',\n  'No emojis. No em dashes. No filler such as \"In conclusion\", \"In today\\'s fast-paced world\", \"delve\", \"game-changer\", \"unlock\", \"leverage\" or \"landscape\".',\n  'Return JSON with: title (at most 90 characters, sentence case, no trailing period, no clickbait), excerpt (one sentence, at most 200 characters, says what the reader gets), tags (3 to 5, lowercase, no hyphens or #), body (the markdown post).',\n  'For tags, prefer these when they fit: ' + cfg.PREFERRED_TAGS.join(', ') + '. Put the most important tag first.',\n];\n\nconst voices = {\n  Technical: [\n    'Style: Technical. Engineering voice for people who run production systems.',\n    'Open with the concrete problem or failure in the first paragraph. No warm-up.',\n    'Length 1000 to 1500 words. Use 4 to 6 ## headings, each stating a claim rather than a label (for example \"Overlap prevents boundary loss\", not \"Overlap\").',\n    'Paragraphs of 3 to 6 sentences. Explain trade-offs and failure modes, and say when the advice does not apply.',\n    'Use a code block or numbered list only where it genuinely helps.',\n    'Impersonal and analytical. Use first person only when the brief describes the author\\'s own system. British spelling.',\n    'No invented benchmarks, metrics or quotes. Give numbers only if they are in the brief or are widely known defaults, and present defaults as starting points.',\n    'End with the limits or caveats of the advice, not a summary.',\n  ],\n  Personal: [\n    'Style: Personal. Plain first-person story, written as the author.',\n    'Length 450 to 900 words. Short sentences and short paragraphs (1 to 4 sentences). One-line paragraphs for key moments are fine.',\n    'Open in the middle of a moment from the brief, not with background.',\n    'No headings unless the post is long enough to need two or three. No lists unless the brief is list-shaped.',\n    'Candid and simple, like the author talking to a friend. No motivational cliches and no LinkedIn tone.',\n    'Use only the events, people and feelings in the brief. Leave names out unless the brief gives them.',\n    'End on one honest closing line or reflection, not a lecture.',\n  ],\n};\nconst style = voices[b.style] ? b.style : 'Technical';\n\nconst user = 'Topic: ' + b.topic + '\\n\\nBrief:\\n' + (b.description || '(no description, work from the topic only)') + '\\n\\nWrite the post now.';\n\nconst body = {\n  systemInstruction: { parts: [{ text: common.concat(voices[style]).join('\\n') }] },\n  contents: [{ role: 'user', parts: [{ text: user }] }],\n  generationConfig: {\n    responseMimeType: 'application/json',\n    responseSchema: {\n      type: 'OBJECT',\n      properties: {\n        title: { type: 'STRING' },\n        excerpt: { type: 'STRING' },\n        tags: { type: 'ARRAY', items: { type: 'STRING' } },\n        body: { type: 'STRING' },\n      },\n      required: ['title', 'excerpt', 'tags', 'body'],\n      propertyOrdering: ['title', 'excerpt', 'tags', 'body'],\n    },\n  },\n};\nreturn [{ json: { style, body } }];\n"
+      },
+      "id": "38c053b3-701d-5a6a-96d3-fb95393fbba7",
+      "name": "Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        100
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Config').first().json.cfg.GEMINI_MODEL }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "39f8bf88-20f8-5cde-b25e-336aa44df9ca",
+      "name": "Gemini Write",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aiShortsGemini",
+          "name": "AI Shorts Gemini"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Config').first().json.cfg.GEMINI_FALLBACK_MODEL }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Build Prompt').first().json.body) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "5107af26-4f6a-587a-b913-3ef9576814f4",
+      "name": "Gemini Write (Lite)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aiShortsGemini",
+          "name": "AI Shorts Gemini"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "function geminiJson(resp) {\n  const c = resp && resp.candidates && resp.candidates[0];\n  const parts = (c && c.content && c.content.parts) || [];\n  const txt = parts.map(p => p.text || '').join('').trim();\n  try {\n    return JSON.parse(txt);\n  } catch (e) {\n    const m = txt.match(/\\{[\\s\\S]*\\}/);\n    if (m) return JSON.parse(m[0]);\n    const why = c && c.finishReason ? ' (finishReason: ' + c.finishReason + ')' : '';\n    throw new Error('Gemini did not return JSON' + why + '. Got: ' + (txt || JSON.stringify(resp)).slice(0, 300));\n  }\n}\n\n// Cleans the post and refuses anything the site would reject or that is clearly too thin.\nconst cfg = $('Config').first().json.cfg;\nconst b = $('Pick Brief').first().json;\nconst style = $('Build Prompt').first().json.style;\nconst model = $prevNode.name === 'Gemini Write (Lite)' ? cfg.GEMINI_FALLBACK_MODEL : cfg.GEMINI_MODEL;\nconst r = geminiJson($input.first().json);\n\nconst title = String(r.title || '').replace(/\\s+/g, ' ').trim().replace(/\\.$/, '');\nlet body = String(r.body || '').replace(/\\r\\n/g, '\\n').trim();\nbody = body.replace(/^#\\s+.*\\n+/, '');                       // the page shows the title itself\nconst excerpt = String(r.excerpt || '').replace(/\\s+/g, ' ').trim().slice(0, 300);\nconst tags = [...new Set((Array.isArray(r.tags) ? r.tags : [])\n  .map(t => String(t).toLowerCase().replace(/[-_#]+/g, ' ').replace(/\\s+/g, ' ').trim())\n  .filter(Boolean))].slice(0, 5);\n\nconst words = body.split(/\\s+/).filter(Boolean).length;\nconst min = style === 'Personal' ? cfg.MIN_WORDS_PERSONAL : cfg.MIN_WORDS_TECHNICAL;\nif (!title) throw new Error('Gemini returned no title');\nif (words < min) throw new Error('Post too short: ' + words + ' words (minimum ' + min + ' for ' + style + ')');\nif (body.length > 60000) throw new Error('Post too long: ' + body.length + ' characters (the site accepts 60,000)');\n\nconst payload = { title: title.slice(0, 200), excerpt, body, tags };\nif (b.coverUrl) payload.cover_image_url = b.coverUrl;   // your Notion cover wins; otherwise the site picks one from Pexels\nreturn [{ json: { payload, words, model } }];\n"
+      },
+      "id": "cf8c3512-cc73-5c92-87ec-47d4d775ba3a",
+      "name": "Check Post",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        0
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.cfg.SITE_URL }}/api/posts",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "3ee849b5-6de2-5929-b7e2-7ef5f25e858f",
+      "name": "Send Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1780,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "blogIngestToken",
+          "name": "Blog Ingest Token"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds the note added to the Notion brief after the draft is filed.\nconst r = $input.first().json;                 // response from the site\nconst model = $('Check Post').first().json.model;\nconst when = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });\nconst cover = r.cover_source || (r.cover === false ? 'your Notion cover failed to upload, so no cover' : 'none');\nconst mail = r.notified ? 'yes' : 'NO (check RESEND_API_KEY in Vercel)';\nconst line = 'Draft created ' + when + ' · slug: ' + r.slug + ' · ' + r.words + ' words · cover: ' + cover +\n  ' · email sent: ' + mail + ' · model: ' + model + ' · ';\nconst notion = { children: [{\n  object: 'block', type: 'callout',\n  callout: {\n    icon: { type: 'emoji', emoji: r.notified ? '✅' : '⚠️' },\n    color: r.notified ? 'green_background' : 'yellow_background',\n    rich_text: [\n      { type: 'text', text: { content: line } },\n      { type: 'text', text: { content: 'Review and publish', link: { url: r.review_url } } },\n    ],\n  },\n}] };\nreturn [{ json: { notion } }];\n"
+      },
+      "id": "2cae02f5-d400-5f29-b93d-5091f94144b0",
+      "name": "Result Note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.notion.com/v1/pages/{{ $('Pick Brief').first().json.pageId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"properties\": {\"Status\": {\"select\": {\"name\": \"Done\"}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "bd5ff5e7-a16e-5d82-8406-91b03779ae39",
+      "name": "Mark Done",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2220,
+        -100
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": "blogNotion",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.notion.com/v1/blocks/{{ $('Pick Brief').first().json.pageId }}/children",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Result Note').first().json.notion) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "c1f74772-b5f9-56b1-8ee8-a1f638ba59f2",
+      "name": "Log Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2440,
+        -100
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": "blogNotion",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns whatever failed into a short note for the Notion brief.\nconst j = $input.first().json || {};\nconst e = j.error;\nlet msg = typeof e === 'string' ? e : (e && (e.message || e.description)) || JSON.stringify(j);\nif (e && typeof e === 'object' && e.description && e.message && e.description !== e.message) msg = e.message + ' | ' + e.description;\nconst step = $prevNode.name;\n\nlet hint = '';\nif (step === 'Send Draft' && /401/.test(msg)) hint = 'The token in the n8n credential \"Blog Ingest Token\" does not match POST_INGEST_TOKEN in Vercel.';\nelse if (step === 'Send Draft' && /503/.test(msg)) hint = 'The site says ingest is not configured: check POST_INGEST_TOKEN and SUPABASE_SERVICE_ROLE_KEY in Vercel.';\nelse if (step === 'Send Draft' && /timed? ?out|ECONNRESET|socket hang up/i.test(msg)) hint = 'The site may have saved the draft anyway. Check /admin/posts before setting Ready again.';\nelse if (/429|quota|RESOURCE_EXHAUSTED/i.test(msg)) hint = 'Gemini free quota is used up. Set Ready again later (daily quota resets at midnight Pacific time).';\nelse if (step.startsWith('Gemini')) hint = 'Both Gemini models failed. Check the model IDs in Config and the \"AI Shorts Gemini\" credential.';\n\nconst when = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });\nconst text = ('Failed ' + when + ' at \"' + step + '\": ' + msg + (hint ? '\\n' + hint : '') +\n  '\\nFix the brief if needed, then set Status to Ready to retry.').slice(0, 1900);\nconst notion = { children: [{\n  object: 'block', type: 'callout',\n  callout: { icon: { type: 'emoji', emoji: '❌' }, color: 'red_background',\n             rich_text: [{ type: 'text', text: { content: text } }] },\n}] };\nreturn [{ json: { notion } }];\n"
+      },
+      "id": "7a097ffc-2847-57f8-9aee-f0e0e89b4b0d",
+      "name": "Failure Note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.notion.com/v1/pages/{{ $('Pick Brief').first().json.pageId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"properties\": {\"Status\": {\"select\": {\"name\": \"Failed\"}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "e9abebaf-ccff-5776-9f8c-a8217149f5bb",
+      "name": "Mark Failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2220,
+        320
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": "blogNotion",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.notion.com/v1/blocks/{{ $('Pick Brief').first().json.pageId }}/children",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Failure Note').first().json.notion) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "df83ac9e-bb08-5438-8aba-8f402141b8df",
+      "name": "Log Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2440,
+        320
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": "blogNotion",
+          "name": "Notion account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Find Ready Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Ready Brief": {
+      "main": [
+        [
+          {
+            "node": "Pick Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Brief": {
+      "main": [
+        [
+          {
+            "node": "Mark Writing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Writing": {
+      "main": [
+        [
+          {
+            "node": "Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "Gemini Write",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Failure Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Write": {
+      "main": [
+        [
+          {
+            "node": "Check Post",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini Write (Lite)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Write (Lite)": {
+      "main": [
+        [
+          {
+            "node": "Check Post",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Failure Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Post": {
+      "main": [
+        [
+          {
+            "node": "Send Draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Failure Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Draft": {
+      "main": [
+        [
+          {
+            "node": "Result Note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Failure Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result Note": {
+      "main": [
+        [
+          {
+            "node": "Mark Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Done": {
+      "main": [
+        [
+          {
+            "node": "Log Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Failure Note": {
+      "main": [
+        [
+          {
+            "node": "Mark Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Failed": {
+      "main": [
+        [
+          {
+            "node": "Log Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveManualExecutions": true,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "tags": []
+}
